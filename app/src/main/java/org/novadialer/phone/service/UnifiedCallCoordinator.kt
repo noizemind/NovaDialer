@@ -35,6 +35,7 @@ import org.novadialer.phone.model.CallTransportType
 import org.novadialer.phone.model.RegistrationState
 import org.novadialer.phone.model.SecondaryCallInfo
 import org.novadialer.phone.model.SipAccount
+import org.novadialer.phone.model.SipConversation
 import org.novadialer.phone.model.SipLineDescriptor
 import org.novadialer.phone.model.UnifiedCallInfo
 import org.novadialer.phone.model.UnifiedCallState
@@ -112,6 +113,8 @@ class UnifiedCallCoordinator(
     private val _sipActiveCall = MutableStateFlow<UnifiedCallInfo?>(null)
 
     private val _sipLogs = MutableStateFlow<List<String>>(emptyList())
+    private val _sipConversations = MutableStateFlow<List<SipConversation>>(emptyList())
+    val sipConversations: StateFlow<List<SipConversation>> = _sipConversations.asStateFlow()
     val sipLogs: StateFlow<List<String>> = _sipLogs.asStateFlow()
 
     private val _lastStrictError = MutableStateFlow<String?>(null)
@@ -577,6 +580,43 @@ class UnifiedCallCoordinator(
         _accountStatuses.value = _accountStatuses.value.filterKeys { it in ids }
     }
 
+    fun refreshSipMessages() {
+        _sipConversations.value = engine?.getConversations().orEmpty()
+    }
+
+    fun deleteSipMessage(peerUri: String, messageId: String): Boolean {
+        val deleted = engine?.deleteSipMessage(peerUri, messageId) == true
+        if (deleted) refreshSipMessages()
+        return deleted
+    }
+
+    fun deleteSipConversation(peerUri: String): Boolean {
+        val deleted = engine?.deleteSipConversation(peerUri) == true
+        if (deleted) refreshSipMessages()
+        return deleted
+    }
+
+    fun deleteAllSipConversations(): Boolean {
+        val deleted = engine?.deleteAllSipConversations() == true
+        if (deleted) refreshSipMessages()
+        return deleted
+    }
+
+    fun sendSipMessage(target: String, text: String, accountId: String? = null): Boolean {
+        val registered = _accountStatuses.value.values
+            .filter { it.state == RegistrationState.REGISTERED }
+            .map { it.accountId }
+        val configuredSip = settingsRepository.settings.value.selectedLineId as? CallLineId.Sip
+        val selected = when {
+            accountId != null -> accountId.takeIf { it in registered }
+            configuredSip != null -> configuredSip.accountId.takeIf { it in registered }
+            else -> registered.singleOrNull()
+        } ?: return false
+        val sent = engine?.sendMessage(selected, target, text) == true
+        if (sent) refreshSipMessages()
+        return sent
+    }
+
     fun refreshSipRegistrations() {
         val eng = ensureEngine() ?: return
         eng.syncAccounts(sipAccountRepository.getAccounts())
@@ -882,6 +922,15 @@ class UnifiedCallCoordinator(
             audioRoute = engine?.currentRoute(info.callId) ?: info.audioRoute,
             availableRoutes = engine?.availableRoutes() ?: info.availableRoutes
         )
+    }
+
+    override fun onSipMessagesChanged() {
+        refreshSipMessages()
+    }
+
+    override fun onIncomingSipMessage(peerUri: String, peerName: String, text: String) {
+        refreshSipMessages()
+        SipMessageNotifications.show(appContext, peerName.ifBlank { peerUri }, text)
     }
 
     override fun onSipLog(line: String) {

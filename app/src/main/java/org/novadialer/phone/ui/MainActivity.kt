@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -116,6 +117,7 @@ import org.novadialer.phone.model.CallTransportType
 import org.novadialer.phone.model.DeviceContact
 import org.novadialer.phone.model.FavoriteContact
 import org.novadialer.phone.model.RegistrationState
+import org.novadialer.phone.ui.messages.MessagesTab
 import org.novadialer.phone.model.UnifiedCallRecord
 import org.novadialer.phone.routing.ListTapDecision
 import org.novadialer.phone.routing.TapSource
@@ -136,7 +138,8 @@ import java.util.Locale
 private data class IncomingIntentEvent(
     val id: Long = System.nanoTime(),
     val dialNumber: String = "",
-    val openLinePicker: Boolean = false
+    val openLinePicker: Boolean = false,
+    val openMessages: Boolean = false
 )
 
 private data class PendingLinePick(
@@ -181,6 +184,11 @@ class MainActivity : ComponentActivity() {
 
     private fun parseIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra("open_sip_messages", false)) {
+            intentEvents.value = IncomingIntentEvent(openMessages = true)
+            intent.removeExtra("open_sip_messages")
+            return
+        }
         val extraNumber = intent.getStringExtra(EXTRA_INITIAL_NUMBER).orEmpty()
         val openPicker = intent.getBooleanExtra(EXTRA_OPEN_LINE_PICKER, false)
         if (extraNumber.isNotBlank()) {
@@ -223,6 +231,7 @@ private fun NovaDialerMainScreen(
     val callLogs by app.callLogRepository.callLogs.collectAsState()
     val favorites by app.callLogRepository.favorites.collectAsState()
     val strictError by app.callCoordinator.lastStrictError.collectAsState()
+    val sipConversations by app.callCoordinator.sipConversations.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(1) }
     var recentsFilter by remember { mutableStateOf(RecentsFilter.ALL) }
@@ -265,9 +274,16 @@ private fun NovaDialerMainScreen(
         app.callLogRepository.refreshAll()
     }
 
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 3) app.callCoordinator.refreshSipMessages()
+    }
+
     LaunchedEffect(incomingEvent) {
         if (incomingEvent != null) {
-            if (incomingEvent.openLinePicker) {
+            if (incomingEvent.openMessages) {
+                selectedTab = 3
+                app.callCoordinator.refreshSipMessages()
+            } else if (incomingEvent.openLinePicker) {
                 pendingLinePick = PendingLinePick(incomingEvent.dialNumber, incomingEvent.dialNumber)
             } else {
                 dialpadNumber = incomingEvent.dialNumber
@@ -640,6 +656,12 @@ private fun NovaDialerMainScreen(
                     icon = { Icon(Icons.Rounded.People, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_contacts)) }
                 )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Rounded.Chat, contentDescription = null) },
+                    label = { Text("Mesaje") }
+                )
             }
         }
     ) { innerPadding ->
@@ -710,6 +732,16 @@ private fun NovaDialerMainScreen(
                     onCall = { contact ->
                         handleListTap(TapSource.Contact(contact.number, contact.name))
                     }
+                )
+
+
+                3 -> MessagesTab(
+                    conversations = sipConversations,
+                    sipReady = onlineSipsCount > 0,
+                    onSend = { target, body -> app.callCoordinator.sendSipMessage(target, body) },
+                    onDeleteMessage = { peerUri, messageId -> app.callCoordinator.deleteSipMessage(peerUri, messageId) },
+                    onDeleteConversation = { peerUri -> app.callCoordinator.deleteSipConversation(peerUri) },
+                    onDeleteAll = { app.callCoordinator.deleteAllSipConversations() }
                 )
             }
         }
