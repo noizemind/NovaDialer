@@ -660,7 +660,7 @@ private fun NovaDialerMainScreen(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Rounded.Chat, contentDescription = null) },
-                    label = { Text("Mesaje") }
+                    label = { Text("Messages") }
                 )
             }
         }
