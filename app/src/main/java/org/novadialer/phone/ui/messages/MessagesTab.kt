@@ -72,16 +72,16 @@ fun MessagesTab(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Chat, contentDescription = null)
             Spacer(Modifier.width(10.dp))
-            Text("Mesaje SIP", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("SIP Messages", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             Text(
-                if (sipReady) "SIP conectat" else "SIP indisponibil",
+                if (sipReady) "SIP Connected" else "SIP Unavailable",
                 color = if (sipReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.labelSmall
             )
             if (conversations.isNotEmpty()) {
                 IconButton(onClick = { pendingDeletion = PendingDeletion(PendingDeletion.Type.ALL) }) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Șterge toate conversațiile")
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Delete all conversations")
                 }
             }
         }
@@ -89,11 +89,11 @@ fun MessagesTab(
             value = target,
             onValueChange = { target = it; selectedPeer = conversations.firstOrNull { c -> c.peerUri == it }?.peerUri },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            label = { Text("Destinatar SIP (extensie sau sip:user@host)") },
+            label = { Text("SIP Recipient (extension or sip:user@host)") },
             singleLine = true
         )
         if (conversations.isNotEmpty()) {
-            Text("Conversații", modifier = Modifier.padding(top = 12.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall)
+            Text("Conversations", modifier = Modifier.padding(top = 12.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall)
             LazyColumn(
                 modifier = Modifier.weight(0.35f, fill = true),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -117,14 +117,14 @@ fun MessagesTab(
                             IconButton(onClick = {
                                 pendingDeletion = PendingDeletion(PendingDeletion.Type.CONVERSATION, conversation.peerUri)
                             }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Șterge conversația")
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete conversation")
                             }
                         }
                     }
                 }
             }
             if (activeConversation != null) {
-                Text("Mesaje cu ${activeConversation.peerName}", modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall)
+                Text("Messages with ${activeConversation.peerName}", modifier = Modifier.padding(top = 10.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall)
                 LazyColumn(
                     modifier = Modifier.weight(0.65f, fill = true),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -145,15 +145,15 @@ fun MessagesTab(
             }
         } else {
             Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Nu există conversații încă.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Introdu o extensie SIP pentru a începe.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("No conversations yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Enter a SIP extension to get started.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         OutlinedTextField(
             value = body,
             onValueChange = { body = it; status = null },
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-            label = { Text("Mesaj") },
+            label = { Text("Message") },
             enabled = sipReady,
             maxLines = 4
         )
@@ -164,27 +164,27 @@ fun MessagesTab(
                 enabled = sipReady && target.isNotBlank() && body.isNotBlank(),
                 onClick = {
                     val ok = onSend(target.trim(), body.trim())
-                    status = if (ok) null else "Trimiterea a eșuat. Verifică înregistrarea SIP și suportul MESSAGE pe PBX."
+                    status = if (ok) null else "Failed to send. Check SIP registration and MESSAGE support on the PBX."
                     if (ok) body = ""
                 }
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Trimite")
+                Text("Send")
             }
         }
     }
 
     pendingDeletion?.let { request ->
         val title = when (request.type) {
-            PendingDeletion.Type.MESSAGE -> "Ștergi mesajul?"
-            PendingDeletion.Type.CONVERSATION -> "Ștergi conversația?"
-            PendingDeletion.Type.ALL -> "Ștergi toate conversațiile?"
+            PendingDeletion.Type.MESSAGE -> "Delete message?"
+            PendingDeletion.Type.CONVERSATION -> "Delete conversation?"
+            PendingDeletion.Type.ALL -> "Delete all conversations?"
         }
         val description = when (request.type) {
-            PendingDeletion.Type.MESSAGE -> "Mesajul va fi șters numai din istoricul local al telefonului."
-            PendingDeletion.Type.CONVERSATION -> "Toate mesajele acestei conversații vor fi șterse din istoricul local al telefonului."
-            PendingDeletion.Type.ALL -> "Toate mesajele și conversațiile SIP vor fi șterse din istoricul local al telefonului."
+            PendingDeletion.Type.MESSAGE -> "This message will only be deleted from the phone's local history."
+            PendingDeletion.Type.CONVERSATION -> "All messages in this conversation will be deleted from the phone's local history."
+            PendingDeletion.Type.ALL -> "All SIP messages and conversations will be deleted from the phone's local history."
         }
         AlertDialog(
             onDismissRequest = { pendingDeletion = null },
@@ -197,16 +197,16 @@ fun MessagesTab(
                         PendingDeletion.Type.CONVERSATION -> onDeleteConversation(request.peerUri)
                         PendingDeletion.Type.ALL -> onDeleteAll()
                     }
-                    status = if (deleted) null else "Ștergerea nu a reușit. Istoricul local a fost păstrat."
+                    status = if (deleted) null else "Deletion failed. Local history has been preserved."
                     if (deleted && request.type != PendingDeletion.Type.MESSAGE) {
                         selectedPeer = null
                         if (request.type == PendingDeletion.Type.ALL) target = ""
                     }
                     pendingDeletion = null
-                }) { Text("Șterge") }
+                }) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeletion = null }) { Text("Anulează") }
+                TextButton(onClick = { pendingDeletion = null }) { Text("Cancel") }
             }
         )
     }
@@ -237,7 +237,7 @@ private fun MessageBubble(message: SipChatMessage, onDelete: () -> Unit) {
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Șterge mesajul")
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete message")
                 }
             }
         }
