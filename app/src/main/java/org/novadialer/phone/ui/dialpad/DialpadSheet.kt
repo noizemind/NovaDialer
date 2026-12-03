@@ -519,59 +519,70 @@ fun DialpadSheet(
 
             Spacer(Modifier.height(18.dp))
 
-            // Explicit Call Button showing exact target line
-            val canPlace = number.isNotBlank() && (hasValidSelectedLine || (isEmergencyNumber && forceEmergencyViaSim))
-            val callBtnColor = when {
-                isEmergencyNumber && forceEmergencyViaSim -> Color(0xFFD93025)
-                selectedSim != null -> Color(0xFF1E8E3E)
-                selectedSip != null -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.surfaceContainerHighest
-            }
-            val callBtnTextColor = if (canPlace) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+            // Two explicit routes: SIM and SIP. Neither button silently falls back.
+            val trimmedNumber = number.trim()
+            val matchedName = quickMatches.firstOrNull { it.number == trimmedNumber }?.name ?: trimmedNumber
+            val availableSim = selectedSim ?: lines.sims.singleOrNull()
+            val registeredSips = enabledSips.filter { it.registrationState == RegistrationState.REGISTERED }
+            val availableSip = selectedSip?.takeIf { it.registrationState == RegistrationState.REGISTERED }
+                ?: registeredSips.singleOrNull()
+            val canCallSim = trimmedNumber.isNotEmpty() && availableSim != null
+            val canCallSip = trimmedNumber.isNotEmpty() && availableSip != null && !(isEmergencyNumber && forceEmergencyViaSim)
 
-            Button(
-                onClick = {
-                    val trimmed = number.trim()
-                    if (trimmed.isEmpty()) return@Button
-                    if (!hasValidSelectedLine && !(isEmergencyNumber && forceEmergencyViaSim)) {
-                        showLineMenu = true
-                        return@Button
-                    }
-                    val matchedName = quickMatches.firstOrNull { it.number == trimmed }?.name ?: trimmed
-                    onCall(trimmed, selectedLineId, matchedName)
-                },
-                enabled = number.isNotBlank(),
-                shape = RoundedCornerShape(28.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = callBtnColor,
-                    contentColor = callBtnTextColor
-                ),
-                modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .height(56.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = when {
-                        selectedSim != null -> Icons.Rounded.SimCard
-                        selectedSip != null -> Icons.Rounded.AlternateEmail
-                        else -> Icons.Rounded.Call
+                Button(
+                    onClick = {
+                        val sim = availableSim ?: return@Button
+                        onCall(trimmedNumber, sim.id, matchedName)
                     },
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
+                    enabled = canCallSim,
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF1E8E3E),
+                        contentColor = Color.White,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.weight(1f).height(56.dp)
+                ) {
+                    Icon(Icons.Rounded.SimCard, contentDescription = null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("SIM Call", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+
+                Button(
+                    onClick = {
+                        val sip = availableSip ?: return@Button
+                        onCall(trimmedNumber, CallLineId.Sip(sip.accountId), matchedName)
+                    },
+                    enabled = canCallSip,
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.weight(1f).height(56.dp)
+                ) {
+                    Icon(Icons.Rounded.AlternateEmail, contentDescription = null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("SIP Call", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+            if (isEmergencyNumber && forceEmergencyViaSim) {
                 Text(
-                    text = when {
-                        isEmergencyNumber && forceEmergencyViaSim -> stringResource(R.string.call)
-                        hasValidSelectedLine -> stringResource(R.string.call_via_line, currentLineLabel)
-                        else -> stringResource(R.string.select_line)
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "Numerele de urgență pot fi apelate doar prin SIM.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
+
         }
     }
 }

@@ -6,6 +6,8 @@ import android.os.Looper
 import org.linphone.core.Account
 import org.linphone.core.AudioDevice
 import org.linphone.core.Call
+import org.linphone.core.ChatRoom
+import org.linphone.core.ChatMessage
 import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
 import org.linphone.core.Factory
@@ -14,6 +16,8 @@ import org.novadialer.phone.model.AccountStatus
 import org.novadialer.phone.model.AudioRoute
 import org.novadialer.phone.model.RegistrationState
 import org.novadialer.phone.model.SipAccount
+import org.novadialer.phone.model.SipChatMessage
+import org.novadialer.phone.model.SipConversation
 import org.novadialer.phone.model.SipTransport
 import java.util.UUID
 import org.linphone.core.RegistrationState as LinRegState
@@ -27,6 +31,8 @@ interface VoipEngineListener {
     fun onRemoteHoldChanged(callKey: String, onHold: Boolean)
     fun onAudioDevicesChanged()
     fun onSipLog(line: String)
+    fun onSipMessagesChanged()
+    fun onIncomingSipMessage(peerUri: String, peerName: String, text: String)
 }
 
 /**
@@ -59,6 +65,21 @@ class LinphoneEngine(context: Context, private val listener: VoipEngineListener)
             handleRegistration(account, state, message)
         }
 
+        override fun onMessageReceived(core: Core, chatRoom: ChatRoom, message: ChatMessage) {
+            val text = message.utf8Text.orEmpty()
+            val peer = message.fromAddress
+            val peerUri = sipUriOf(peer)
+            val peerName = peer.displayName.orEmpty().ifBlank { peer.username.orEmpty() }
+            if (text.isNotBlank()) {
+                listener.onIncomingSipMessage(peerUri, peerName, text)
+            }
+            listener.onSipMessagesChanged()
+        }
+
+        override fun onMessageSent(core: Core, chatRoom: ChatRoom, message: ChatMessage) {
+            listener.onSipMessagesChanged()
+        }
+
         override fun onCallStateChanged(
             core: Core,
             call: Call,
@@ -80,7 +101,7 @@ class LinphoneEngine(context: Context, private val listener: VoipEngineListener)
     init {
         factory.setDebugMode(false, "NovaDialer")
         core = factory.createCore(null, null, context.applicationContext)
-        core.setUserAgent("NovaDialer", "1.0")
+        core.setUserAgent("NovaDialer", "1.1.0")
         core.setIpv6Enabled(false)
         core.setVideoCaptureEnabled(false)
         core.setVideoDisplayEnabled(false)
@@ -100,8 +121,9 @@ class LinphoneEngine(context: Context, private val listener: VoipEngineListener)
         }
 
         core.addListener(coreListener)
+        core.enableChat()
         core.start()
-        log("Linphone core started")
+        log("Linphone core started (SIP messaging enabled)")
     }
 
     // ---------------------------------------------------------------- Accounts
@@ -216,6 +238,129 @@ class LinphoneEngine(context: Context, private val listener: VoipEngineListener)
 
         log("[$label] ${state.name} ${if (code > 0) "$code " else ""}${message.ifBlank { phrase }}".trim())
         listener.onRegistrationChanged(AccountStatus(id, mapped, detail))
+    }
+
+
+    // ---------------------------------------------------------------- SIP instant messaging
+
+    /** Send a plain-text SIP chat message using the exact selected account. */
+    fun sendMessage(accountId: String, target: String, text: String): Boolean {
+        val account = accounts[accountId] ?: return false
+        val meta = accountMeta[accountId] ?: return false
+        if (account.state != LinRegState.Ok) return false
+        val peer = factory.createAddress(targetUriOf(target, meta.domain.trim())) ?: return false
+        val local = account.params.identityAddress ?: return false
+        return runCatching {
+            val params = core.createDefaultChatRoomParams()
+            // Basic backend uses SIP MESSAGE and interoperates with Asterisk/non-Flexisip PBXs.
+            params.backend = ChatRoom.Backend.Basic
+            val room = core.createChatRoom(params, local, peer) ?: return false
+            val message = room.createMessageFromUtf8(text.trim()) ?: return false
+            message.send()
+            listener.onSipMessagesChanged()
+            log("[${meta.effectiveLabel}] MESSAGE -> ${sipUriOf(peer)}")
+            true
+        }.getOrElse {
+            log("SIP MESSAGE failed: ${it.javaClass.simpleName}: ${it.message}")
+            false
+        }
+    }
+
+    /** Linphone stores chat history in its local database. */
+    fun getConversations(): List<SipConversation> = runCatching {
+        core.chatRooms.mapNotNull { room ->
+            val peer = room.peerAddress ?: return@mapNotNull null
+            val peerUri = sipUriOf(peer)
+            val peerName = peer.displayName.orEmpty().ifBlank { peer.username.orEmpty().ifBlank { peerUri } }
+            val history = room.getHistory(200).mapNotNull { message ->
+                val body = message.utf8Text.orEmpty()
+                if (body.isBlank()) return@mapNotNull null
+                SipChatMessage(
+                    id = message.messageId.ifBlank { "${message.time}-${message.isOutgoing}" },
+                    peerUri = peerUri,
+                    peerName = peerName,
+                    text = body,
+                    timestampMs = message.time * 1000L,
+                    outgoing = message.isOutgoing,
+                    state = message.state.name
+                )
+            }
+            if (history.isEmpty()) null else SipConversation(
+                peerUri = peerUri,
+                peerName = peerName,
+                lastMessage = history.last().text,
+                lastMessageAtMs = history.last().timestampMs,
+                messages = history
+            )
+        }.sortedByDescending { it.lastMessageAtMs }
+    }.getOrElse {
+        log("Unable to read SIP chat history: ${it.message}")
+        emptyList()
+    }
+
+    /** Delete one message from Linphone's local chat database only. */
+    fun deleteSipMessage(peerUri: String, messageId: String): Boolean = runCatching {
+        val room = core.chatRooms.firstOrNull { candidate ->
+            candidate.peerAddress?.let { sipUriOf(it) == peerUri } == true
+        } ?: return false
+        val message = room.getHistory(500).firstOrNull { candidate ->
+            val id = candidate.messageId.ifBlank { "${candidate.time}-${candidate.isOutgoing}" }
+            id == messageId
+        } ?: return false
+        val deleted = invokeLinphoneMethod(room, "deleteMessage", message)
+        if (deleted) listener.onSipMessagesChanged()
+        deleted
+    }.getOrElse {
+        log("Unable to delete SIP message: ${it.message}")
+        false
+    }
+
+    /** Delete one conversation's local history and remove its local chat room when supported. */
+    fun deleteSipConversation(peerUri: String): Boolean = runCatching {
+        val room = core.chatRooms.firstOrNull { candidate ->
+            candidate.peerAddress?.let { sipUriOf(it) == peerUri } == true
+        } ?: return false
+        val historyDeleted = invokeLinphoneMethod(room, "deleteHistory")
+        val roomDeleted = invokeLinphoneMethod(core, "deleteChatRoom", room)
+        val deleted = historyDeleted || roomDeleted
+        if (deleted) listener.onSipMessagesChanged()
+        deleted
+    }.getOrElse {
+        log("Unable to delete SIP conversation: ${it.message}")
+        false
+    }
+
+    /** Delete all local SIP chat histories. This does not send deletion requests to the PBX. */
+    fun deleteAllSipConversations(): Boolean = runCatching {
+        val rooms = core.chatRooms.toList()
+        if (rooms.isEmpty()) return true
+        var deletedAny = false
+        rooms.forEach { room ->
+            val historyDeleted = invokeLinphoneMethod(room, "deleteHistory")
+            val roomDeleted = invokeLinphoneMethod(core, "deleteChatRoom", room)
+            deletedAny = deletedAny || historyDeleted || roomDeleted
+        }
+        if (deletedAny) listener.onSipMessagesChanged()
+        deletedAny
+    }.getOrElse {
+        log("Unable to delete all SIP conversations: ${it.message}")
+        false
+    }
+
+    /** Invoke an SDK operation without binding this source to a specific Linphone minor API signature. */
+    private fun invokeLinphoneMethod(receiver: Any, methodName: String, vararg args: Any): Boolean {
+        val method = receiver.javaClass.methods.firstOrNull { candidate ->
+            candidate.name == methodName && candidate.parameterTypes.size == args.size &&
+                candidate.parameterTypes.zip(args).all { (parameter, argument) ->
+                    parameter.isAssignableFrom(argument.javaClass)
+                }
+        } ?: return false
+        val result = method.invoke(receiver, *args)
+        return result !is Boolean || result
+    }
+
+    private fun sipUriOf(address: org.linphone.core.Address): String {
+        return address.asStringUriOnly()
     }
 
     // ---------------------------------------------------------------- Calls
